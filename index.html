@@ -323,11 +323,19 @@ const $ = s => document.querySelector(s);
 const won = n => (n < 0 ? '-' : '') + Math.abs(Math.round(n || 0)).toLocaleString('ko-KR') + '원';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let ME = store.get('gb_me') || '';
-const state = { ym: null, data: null, tab: 'home', assetMode: 'net', trend: null, loans: null, filter: '전체', person: '', editing: null, type: '지출' };
+const state = { ym: null, data: null, tab: 'home', assetMode: 'net', trend: null, loans: null, filter: '전체', person: '', editing: null, type: '지출', months: {} };
+const ls = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (_) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} },
+};
+state.trend = ls.get('gb_trend'); state.loans = ls.get('gb_loans');
+let quiet = 0; // 뒤에서 조용히 받는 요청(로딩 표시·오류 알림 없음)
+function callBg(fn, ...args) { quiet++; let p; try { p = call(fn, ...args); } finally { quiet--; } return p.catch(() => null); }
 
 let busy = 0;
 async function call(fn, ...args) {
-  busy++; $('#loading').hidden = false;
+  const q = quiet > 0;
+  if (!q) { busy++; $('#loading').hidden = false; }
   try {
     const r = await fetch(API, { method: 'POST', redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },  // text/plain 이라야 사전 요청(CORS) 없이 감
@@ -336,21 +344,42 @@ async function call(fn, ...args) {
     if (!j.ok) throw new Error(j.error === 'unauthorized' ? '접근 키가 올바르지 않습니다.' : j.error || '오류');
     return j.data;
   } catch (e) {
-    toast(/Failed to fetch|NetworkError|Load failed/.test(e.message) ? '인터넷 연결을 확인해 주세요' : e.message);
+    if (!q) toast(/Failed to fetch|NetworkError|Load failed/.test(e.message) ? '인터넷 연결을 확인해 주세요' : e.message);
     throw e;
-  } finally { if (--busy <= 0) { busy = 0; $('#loading').hidden = true; } }
+  } finally { if (!q && --busy <= 0) { busy = 0; $('#loading').hidden = true; } }
 }
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('on');
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), 2600);
 }
-async function load(ym) { setData(await call('apiLoad', ym || state.ym)); }
-function setData(d) { state.data = d; state.ym = d.ym; if (d.me) { ME = d.me; store.set('gb_me', d.me); } if (d.ym === d.today.slice(0, 7)) store.set('gb_cache', JSON.stringify(d)); render(); if (state.tab === 'trend' && state.trend) loadTrend(); if (state.tab === 'loan') loadLoans(); }
+async function load(ym) {
+  const d = await call('apiLoad', ym || state.ym);
+  setData(d);
+  if (d.ym === d.today.slice(0, 7)) setTimeout(prefetch, 400);
+}
+// 홈을 띄운 뒤 다른 탭·지난달 데이터를 미리 받아 둠
+async function prefetch() {
+  if (prefetch.busy) return;
+  prefetch.busy = true;
+  try {
+    const [tr, lo] = await Promise.all([callBg('apiTrend'), callBg('apiLoans')]);
+    if (tr) { state.trend = tr; ls.set('gb_trend', tr); if (state.tab === 'trend') showTrend(); }
+    if (lo) { state.loans = lo; ls.set('gb_loans', lo); if (state.tab === 'loan') renderLoans(); }
+    const [y, m] = state.ym.split('-').map(Number), p = new Date(y, m - 2, 1);
+    const prevYm = p.getFullYear() + '-' + String(p.getMonth() + 1).padStart(2, '0');
+    const pd = await callBg('apiLoad', prevYm);
+    if (pd) state.months[pd.ym] = pd;
+  } finally { prefetch.busy = false; }
+}
+function setData(d) { state.data = d; state.ym = d.ym; if (d.me) { ME = d.me; store.set('gb_me', d.me); } state.months[d.ym] = d; if (d.ym === d.today.slice(0, 7)) store.set('gb_cache', JSON.stringify(d)); render(); if (state.tab === 'trend' && state.trend) loadTrend(); if (state.tab === 'loan') loadLoans(); }
 
 function shiftMonth(delta) {
   const [y, m] = state.ym.split('-').map(Number);
   const d = new Date(y, m - 1 + delta, 1);
-  load(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'));
+  const ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  const hit = state.months[ym];
+  if (hit) { setData(hit); callBg('apiLoad', ym).then(f => { if (f && state.ym === ym) setData(f); }); }
+  else load(ym);
 }
 
 // ───────── 렌더링 ─────────
@@ -461,7 +490,14 @@ const short = n => {
 };
 const mLabel = ym => { const [y, m] = ym.split('-'); return Number(m) === 1 || ym === state.trend.months[0] ? `${y.slice(2)}.${Number(m)}월` : `${Number(m)}월`; };
 async function loadTrend() {
-  state.trend = await call('apiTrend');
+  const had = !!state.trend;
+  if (had) showTrend();
+  const t = await (had ? callBg('apiTrend') : call('apiTrend'));
+  if (!t) return;
+  state.trend = t; ls.set('gb_trend', t);
+  showTrend();
+}
+function showTrend() {
   const t = state.trend;
   const cur = { c: $('#tCat').value, a: $('#tAcc').value };
   const byKind = k => t.categories.filter(c => c.kind === k).map(c => `<option ${c.name === cur.c ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
@@ -630,7 +666,11 @@ function renderAccounts() {
 
 // ───────── 대출 ─────────
 async function loadLoans() {
-  state.loans = await call('apiLoans');
+  const had = !!state.loans;
+  if (had) renderLoans();
+  const l = await (had ? callBg('apiLoans') : call('apiLoans'));
+  if (!l) return;
+  state.loans = l; ls.set('gb_loans', l);
   renderLoans();
 }
 function renderLoans() {
@@ -745,9 +785,27 @@ async function save(e) {
     learn: !$('#rowLearn').hidden && $('#fLearn').checked,
   };
   if (state.type !== '이체' && (!t.category || t.category === '__newcat__')) return toast('카테고리를 고르세요');
-  $('#saveBtn').disabled = true;
-  try { const d = await call('apiSave', t, state.ym); setData(d); closeSheet(); toast(d.message || '저장했어요'); }
-  finally { $('#saveBtn').disabled = false; }
+  if (state.type === '이체' && !t.counter) return toast('받는 계정을 고르세요');
+  // 화면에 먼저 반영하고 서버 저장은 뒤에서
+  const before = state.data;
+  applyLocal(d => {
+    const prev = t.id && d.txs.concat(d.review).find(x => x.id === t.id);
+    const row = Object.assign({}, prev || { raw: t.raw || '', who: ME, src: '앱' }, t, { status: '정상', id: t.id || 'tmp' + Date.now() });
+    if (!t.counter) row.counter = '';
+    d.review = d.review.filter(x => x.id !== row.id);
+    d.txs = d.txs.filter(x => x.id !== row.id);
+    if (row.date.slice(0, 7) === d.ym) d.txs.push(row);
+  });
+  closeSheet(); toast('저장했어요');
+  call('apiSave', t, state.ym).then(d => { setData(d); if (d.message && d.message !== '저장했어요') toast(d.message); })
+    .catch(() => { setData(before); load(); });
+}
+// 서버 응답 전에 화면 데이터를 고쳐서 바로 그림(복사본을 고침)
+function applyLocal(fn) {
+  const d = JSON.parse(JSON.stringify(state.data));
+  fn(d);
+  d.txs.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  state.data = d; render();
 }
 
 // ───────── 계정 추가 ─────────
@@ -916,7 +974,13 @@ document.body.addEventListener('click', async e => {
     return;
   }
   const ok = e.target.closest('[data-ok]');
-  if (ok) { setData(await call('apiResolve', ok.dataset.ok, state.ym)); toast('확인했어요'); return; }
+  if (ok) {
+    const id = ok.dataset.ok, before = state.data;
+    applyLocal(d => { d.review = d.review.filter(x => x.id !== id); d.txs.forEach(x => { if (x.id === id) x.status = '정상'; }); });
+    toast('확인했어요');
+    call('apiResolve', id, state.ym).then(setData).catch(() => { setData(before); load(); });
+    return;
+  }
   const ed = e.target.closest('[data-edit]') || (!e.target.closest('.rv-actions') && e.target.closest('.tx'));
   if (ed) {
     const id = ed.dataset.edit || ed.dataset.id;
@@ -926,7 +990,10 @@ document.body.addEventListener('click', async e => {
 });
 $('#delBtn').onclick = async () => {
   if (!state.editing || !confirm('이 거래를 삭제할까요? 되돌릴 수 없어요.')) return;
-  setData(await call('apiDelete', state.editing.id, state.ym)); closeSheet(); toast('삭제했어요');
+  const id = state.editing.id, before = state.data;
+  applyLocal(d => { d.txs = d.txs.filter(x => x.id !== id); d.review = d.review.filter(x => x.id !== id); });
+  closeSheet(); toast('삭제했어요');
+  call('apiDelete', id, state.ym).then(setData).catch(() => { setData(before); load(); });
 };
 $('#splitBtn').onclick = async () => {
   const v = parseAmt($('#fInterest').value);
