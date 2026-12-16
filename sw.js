@@ -1,5 +1,5 @@
 // 화면 파일을 폰에 저장해 두고 바로 띄운다. 데이터(구글 서버 요청)는 저장하지 않는다.
-const CACHE = 'gb-20261205222530';
+const CACHE = 'gb-20261216-push';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -21,5 +21,24 @@ self.addEventListener('fetch', e => {
     const hit = await c.match(key, { ignoreSearch: true });
     const fresh = fetch(e.request).then(r => { if (r.ok) c.put(key, r.clone()); return r; }).catch(() => hit);
     return hit || fresh;
+  }));
+});
+
+// 하루 요약 알림 받기
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (_) { d = { body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || '기획재정부', {
+    body: d.body || '', icon: 'icon-192.png', badge: 'icon-192.png', data: { url: d.url || './' },
+  }));
+});
+
+// 알림을 누르면 가계부를 연다
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(wins => {
+    for (const w of wins) if ('focus' in w) return w.focus();
+    return self.clients.openWindow(url);
   }));
 });

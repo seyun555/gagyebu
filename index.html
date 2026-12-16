@@ -196,6 +196,11 @@ table.tt th:first-child,table.tt td:first-child{text-align:left}
     </div>
     <div class="card"><h2>최근 거래</h2><div id="hRecent"></div></div>
     <div class="card"><h2>카테고리별 지출</h2><div id="hCats"></div></div>
+    <div class="card" id="pushCard">
+      <div class="row"><h2 style="margin:0">🔔 하루 요약 알림 <span class="label" id="pushState"></span></h2></div>
+      <div class="note" id="pushNote"></div>
+      <div class="rv-actions"><button type="button" class="btn small primary" id="pushOn">알림 켜기</button><button type="button" class="btn small" id="pushTest" hidden>지금 요약 받아 보기</button></div>
+    </div>
   </section>
 
   <section id="v-list">
@@ -1026,6 +1031,69 @@ function boot() {
 }
 boot();
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+
+// ───────── 하루 요약 알림 ─────────
+// 알림 서버(Cloudflare Worker) 주소. 서버를 올린 뒤 wrangler 가 알려 주는 주소로 맞춘다.
+const PUSH_API = 'https://gagyebu-push.syhealthcare.workers.dev';
+const pushOk = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const b64ToU8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+async function pushCall(path, body) {
+  const r = await fetch(PUSH_API + path, body === undefined ? {} : { method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.message || '알림 서버에 연결하지 못했어요');
+  return j;
+}
+async function currentSub() { if (!pushOk()) return null; const reg = await navigator.serviceWorker.ready; return reg.pushManager.getSubscription(); }
+async function renderPush() {
+  const st = $('#pushState'), note = $('#pushNote'), on = $('#pushOn'), test = $('#pushTest');
+  if (!KEY) { $('#pushCard').hidden = true; return; }
+  if (!pushOk()) {
+    on.hidden = true; test.hidden = true; st.textContent = '';
+    note.textContent = isIOS() && !isStandalone()
+      ? '아이폰은 Safari에서 공유 → 홈 화면에 추가로 만든 아이콘으로 열어야 알림을 켤 수 있어요.'
+      : '이 브라우저는 알림을 지원하지 않아요.';
+    return;
+  }
+  const sub = await currentSub().catch(() => null);
+  const denied = Notification.permission === 'denied';
+  on.hidden = false;
+  st.textContent = sub ? '· 켜짐' : '· 꺼짐';
+  on.textContent = sub ? '알림 끄기' : '알림 켜기'; on.classList.toggle('primary', !sub); test.hidden = !sub;
+  note.textContent = denied ? '알림이 차단돼 있어요. 휴대폰 설정 → 알림 → 기획재정부에서 허용해 주세요.'
+    : sub ? '매일 밤 9시에 오늘 지출 요약이 와요.' : '켜 두면 매일 밤 9시에 오늘 지출 요약을 보내 드려요.';
+}
+$('#pushOn').onclick = async () => {
+  const note = $('#pushNote');
+  const existing = await currentSub().catch(() => null);
+  if (existing) {
+    try { await pushCall('/api/push/unsubscribe', { endpoint: existing.endpoint }); } catch (_) {}
+    await existing.unsubscribe().catch(() => {}); renderPush(); return;
+  }
+  // 아이폰은 버튼을 누른 직후에 권한을 물어봐야 창이 뜬다
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { renderPush(); return; }
+  note.textContent = '알림을 켜는 중…';
+  try {
+    const { key } = await pushCall('/api/push/key');
+    if (!key) throw new Error('알림 서버에 알림 키가 아직 없어요');
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(key) });
+    await pushCall('/api/push/subscribe', { subscription: sub.toJSON() });
+    toast('알림을 켰어요');
+  } catch (e) { note.textContent = '알림을 켜지 못했어요: ' + (e && e.message || e); return; }
+  renderPush();
+};
+$('#pushTest').onclick = async () => {
+  const note = $('#pushNote'); note.textContent = '보내는 중…';
+  try {
+    const r = await pushCall('/api/push/test', {});
+    note.textContent = r.sent ? `이 휴대폰으로 보냈어요. 몇 초 안에 와요.` : '보낼 기기를 찾지 못했어요. 알림을 껐다가 다시 켜 주세요.';
+  } catch (e) { note.textContent = '보내지 못했어요: ' + (e && e.message || ''); }
+};
+renderPush();
 </script>
 </body>
 </html>
