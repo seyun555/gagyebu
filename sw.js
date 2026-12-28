@@ -1,5 +1,5 @@
 // 화면 파일을 폰에 저장해 두고 바로 띄운다. 데이터(구글 서버 요청)는 저장하지 않는다.
-const CACHE = 'gb-20261216-push';
+const CACHE = 'gb-20261228131336';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
