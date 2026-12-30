@@ -71,6 +71,7 @@ button.rl{min-height:44px}button.rl:active{opacity:.5}
 .rl b{min-width:78px;text-align:right;font-weight:600}
 .rl.tot{font-size:20px;letter-spacing:-.03em;font-weight:800}.rl.tot b{font-weight:800}
 /* 홈: 지난달 돌아보기 */
+.rep .say{word-break:keep-all}
 .rep .acc small{display:block;font-size:12px;color:var(--sub);font-weight:400}
 .rep .acc>span{min-width:0}.rep .acc b{text-align:right}
 .rep h3{font-size:13px;font-weight:600;color:var(--sub);margin:20px 0 0}
@@ -489,15 +490,14 @@ function renderHome() {
 // 지난달 돌아보기: 지난 달을 볼 때는 늘, 이번 달 화면에서는 1~7일에만
 function renderReport() {
   const d = state.data, r = d.report, now = d.today.slice(0, 7) === d.ym, el = $('#hReport');
-  el.hidden = !r || (now && Number(d.today.slice(8)) > 7);
+  el.hidden = !r || !r.head || (now && Number(d.today.slice(8)) > 7);
   if (el.hidden) return;
   const pm = v => v == null ? '' : v === 0 ? '그대로' : (v > 0 ? '+' : '-') + man(Math.abs(v));
   const row = (k, sub, v, diff) => `<div class="acc"><span>${esc(k)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><b>${v}${diff ? `<small>${diff}</small>` : ''}</b></div>`;
   const vs = x => x.diff == null ? '' : pm(x.diff);
   const cats = (t, l) => l.length ? `<h3>${t}</h3>` + l.map(x => row(x.category, x.diff > 0 && x.top ? `${x.top.name} ${man(x.top.amount)}` : '', pm(x.diff), `${man(x.base)} → ${man(x.cur)}`)).join('') : '';
-  el.innerHTML = `<h2>${r.label} 돌아보기</h2>${r.baseLabel ? `<p class="label" style="margin:-4px 0 4px">${r.baseLabel}과 비교했어요</p>` : ''}` +
+  el.innerHTML = `<h2>${r.label} 돌아보기</h2><p class="say">${esc(r.head.total)}${r.head.vs ? `<br>${esc(r.head.vs)}` : ''}</p>${r.head.prev ? `<p class="say-sub">${esc(r.head.prev)}</p>` : ''}` +
     (r.notes.length || r.todo ? `<ul>${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}${r.todo ? `<li>아직 확인하지 않은 거래가 ${r.todo}건 있어요. 확인하면 숫자가 바뀔 수 있어요.</li>` : ''}</ul>` : '') +
-    row('지출', '', man(r.expense.cur), vs(r.expense)) +
     row('수입', r.inc.map(x => `${x.category} ${pm(x.diff)}`).join(' · '), man(r.income.cur), vs(r.income)) +
     row('순자산', '한 달 전과 비교', won(r.net.end), pm(r.net.diff)) +
     cats('늘어난 곳', r.up) + cats('줄어든 곳', r.down);
