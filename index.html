@@ -70,6 +70,12 @@ button.rl{min-height:44px}button.rl:active{opacity:.5}
 .rl .q{color:var(--sub);font-size:12px}
 .rl b{min-width:78px;text-align:right;font-weight:600}
 .rl.tot{font-size:20px;letter-spacing:-.03em;font-weight:800}.rl.tot b{font-weight:800}
+/* 홈: 지난달 돌아보기 */
+.rep .acc small{display:block;font-size:12px;color:var(--sub);font-weight:400}
+.rep .acc>span{min-width:0}.rep .acc b{text-align:right}
+.rep h3{font-size:13px;font-weight:600;color:var(--sub);margin:20px 0 0}
+.rep ul{list-style:none;word-break:keep-all;margin:12px 0 8px;padding:14px 16px;background:var(--soft);border-radius:14px;font-size:14px}
+.rep li+li{margin-top:8px}
 /* 거래 줄 */
 .list .day{display:flex;justify-content:space-between;color:var(--sub);font-size:13px;margin:24px 0 2px}
 .tx{display:flex;gap:12px;align-items:center;min-height:56px;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
@@ -214,6 +220,7 @@ table.tt tr>:first-child{text-align:left;padding-left:0}table.tt tr>:last-child{
   <section id="v-home" class="on">
     <button class="alert" id="reviewAlert" hidden></button>
     <div id="hTop"></div>
+    <div class="card rep" id="hReport" hidden></div>
     <div class="rwrap"><div class="rc" id="hReceipt"></div></div>
     <div class="card"><h2>최근 거래</h2><div id="hRecent"></div></div>
     <div class="card" id="pushCard">
@@ -463,6 +470,8 @@ function renderHome() {
     <p class="say-sub">${c.hasPrev ? `${mName(c.prevYm)} 한 달은 ${won(c.prevExpense || 0)} · ` : ''}${mName(d.ym)} 수입 ${won(s.income)}</p>
     <div class="trio">${isThisMonth ? cell('오늘', won(today)) : ''}${cell('하루 평균', won(Math.round(spent / days / 100) * 100))}${cell('순자산', won(d.netWorth))}</div>`;
 
+  renderReport();
+
   // 카테고리별 영수증
   const cnt = {};
   d.txs.forEach(t => { if (t.type === '지출') { const k = t.category || '미분류'; cnt[k] = (cnt[k] || 0) + 1; } });
@@ -476,6 +485,22 @@ function renderHome() {
 
   const recent = d.txs.slice(0, 6);
   $('#hRecent').innerHTML = recent.length ? recent.map(txRow).join('') : '<div class="empty">거래가 없어요</div>';
+}
+// 지난달 돌아보기: 지난 달을 볼 때는 늘, 이번 달 화면에서는 1~7일에만
+function renderReport() {
+  const d = state.data, r = d.report, now = d.today.slice(0, 7) === d.ym, el = $('#hReport');
+  el.hidden = !r || (now && Number(d.today.slice(8)) > 7);
+  if (el.hidden) return;
+  const pm = v => v == null ? '' : v === 0 ? '그대로' : (v > 0 ? '+' : '-') + man(Math.abs(v));
+  const row = (k, sub, v, diff) => `<div class="acc"><span>${esc(k)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><b>${v}${diff ? `<small>${diff}</small>` : ''}</b></div>`;
+  const vs = x => x.diff == null ? '' : pm(x.diff);
+  const cats = (t, l) => l.length ? `<h3>${t}</h3>` + l.map(x => row(x.category, x.diff > 0 && x.top ? `${x.top.name} ${man(x.top.amount)}` : '', pm(x.diff), `${man(x.base)} → ${man(x.cur)}`)).join('') : '';
+  el.innerHTML = `<h2>${r.label} 돌아보기</h2>${r.baseLabel ? `<p class="label" style="margin:-4px 0 4px">${r.baseLabel}과 비교했어요</p>` : ''}` +
+    (r.notes.length || r.todo ? `<ul>${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}${r.todo ? `<li>아직 확인하지 않은 거래가 ${r.todo}건 있어요. 확인하면 숫자가 바뀔 수 있어요.</li>` : ''}</ul>` : '') +
+    row('지출', '', man(r.expense.cur), vs(r.expense)) +
+    row('수입', r.inc.map(x => `${x.category} ${pm(x.diff)}`).join(' · '), man(r.income.cur), vs(r.income)) +
+    row('순자산', '한 달 전과 비교', won(r.net.end), pm(r.net.diff)) +
+    cats('늘어난 곳', r.up) + cats('줄어든 곳', r.down);
 }
 // 영수증에서 카테고리를 누르면 그 달 거래를 보여 줌
 function renderCat() {
